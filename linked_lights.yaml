@@ -1,3 +1,6 @@
+##
+# This goes in
+# config/blueprints/automation/homeassistant/
 blueprint:
   name: Linked Lights and Switches
   description: >
