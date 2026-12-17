@@ -1,0 +1,163 @@
+blueprint:
+  name: Linked Lights and Switches
+  description: >
+    Link multiple lights and switches together with independently
+    configurable ON and OFF triggers and feedback suppression.
+  domain: automation
+  author: Sensurround
+  homeassistant:
+    min_version: "2024.10.0"
+
+  input:
+    linked_entities:
+      name: Linked entities
+      description: >
+        All lights and switches that should be controlled together.
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: light
+            - domain: switch
+
+    on_entities:
+      name: ON trigger entities
+      description: >
+        Entities allowed to trigger a group ON action.
+        Leave empty to use all linked entities.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: light
+            - domain: switch
+
+    off_entities:
+      name: OFF trigger entities
+      description: >
+        Entities allowed to trigger a group OFF action.
+        Leave empty to use all linked entities.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: light
+            - domain: switch
+
+    on_behavior:
+      name: ON behavior
+      default: any
+      selector:
+        select:
+          options:
+            - label: Any trigger entity turns on
+              value: any
+            - label: All trigger entities are on
+              value: all
+            - label: Disabled
+              value: disabled
+
+    off_behavior:
+      name: OFF behavior
+      default: any
+      selector:
+        select:
+          options:
+            - label: Any trigger entity turns off
+              value: any
+            - label: All trigger entities are off
+              value: all
+            - label: Disabled
+              value: disabled
+
+    cooldown:
+      name: Feedback suppression
+      description: >
+        Ignore additional changes for this many seconds
+        after issuing a group command.
+      default: 2
+      selector:
+        number:
+          min: 0
+          max: 15
+          step: 0.5
+          unit_of_measurement: seconds
+          mode: slider
+
+mode: single
+max_exceeded: silent
+
+variables:
+  linked: !input linked_entities
+  on_selected: !input on_entities
+  off_selected: !input off_entities
+  on_mode: !input on_behavior
+  off_mode: !input off_behavior
+
+  on_sources: >
+    {{ on_selected if on_selected | length > 0 else linked }}
+
+  off_sources: >
+    {{ off_selected if off_selected | length > 0 else linked }}
+
+triggers:
+  - trigger: state
+    entity_id: !input linked_entities
+    from: "off"
+    to: "on"
+    id: linked_on
+
+  - trigger: state
+    entity_id: !input linked_entities
+    from: "on"
+    to: "off"
+    id: linked_off
+
+conditions:
+  - condition: template
+    value_template: >
+      {% if trigger is not defined %}
+        false
+      {% elif trigger.id == 'linked_on' %}
+        {{ on_mode != 'disabled'
+           and trigger.entity_id in on_sources
+           and (
+             on_mode == 'any'
+             or (on_sources | select('is_state', 'on') | list | length
+                 == on_sources | length)
+           ) }}
+      {% elif trigger.id == 'linked_off' %}
+        {{ off_mode != 'disabled'
+           and trigger.entity_id in off_sources
+           and (
+             off_mode == 'any'
+             or (off_sources | select('is_state', 'off') | list | length
+                 == off_sources | length)
+           ) }}
+      {% else %}
+        false
+      {% endif %}
+
+actions:
+  - variables:
+      desired_state: >
+        {{ 'on' if trigger.id == 'linked_on' else 'off' }}
+
+      targets: >
+        {{ linked
+           | reject('is_state', desired_state)
+           | reject('is_state', 'unavailable')
+           | reject('is_state', 'unknown')
+           | list }}
+
+  - condition: template
+    value_template: "{{ targets | length > 0 }}"
+
+  - action: "homeassistant.turn_{{ desired_state }}"
+    target:
+      entity_id: "{{ targets }}"
+
+  - delay:
+      seconds: !input cooldown
